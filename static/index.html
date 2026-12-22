@@ -146,6 +146,19 @@ button.card.deal{animation:dealin .5s cubic-bezier(.2,.8,.3,1) backwards}
 .confetti i{position:absolute;top:-16px;width:9px;height:14px;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(108vh) rotate(720deg)}}
 @media(prefers-reduced-motion:reduce){button.card.deal,.tc.stamp,.back.drop,.seat.turn,.cyl.spin,.seat.hit,.felt.bang,.felt.bang::before,.winner{animation:none}.confetti{display:none}}
+
+/* 3D stage */
+.stage3d{height:min(80vh,760px);padding:0;overflow:hidden;background:#0d0805}
+.stage3d .seats,.stage3d .pile,.stage3d .tcl,.stage3d .center .tc{display:none}
+.stage3d .center{position:absolute;top:10px;left:0;right:0;padding:0;z-index:2;pointer-events:none}
+.stage3d .status{display:inline-block;background:#0b0603cc;padding:.35em .9em;border-radius:99px;margin:0}
+.stage3d .status:empty{display:none}
+.stage3d .hand{position:absolute;left:0;right:0;bottom:62px;z-index:2;margin:0;min-height:0}
+.stage3d .actions{position:absolute;left:0;right:0;bottom:10px;z-index:2}
+.stage3d .overlay{inset:auto 0 auto 0;top:58px;bottom:auto;justify-content:flex-start;background:transparent;pointer-events:none;gap:6px;z-index:3}
+.stage3d .overlay .cards{display:none}
+.stage3d .overlay h3,.stage3d .overlay .verdict{background:#0b0603cc;padding:.25em .8em;border-radius:8px}
+.stage3d .overlay.final{inset:0;justify-content:center;background:#0b0603d9;pointer-events:auto}
 </style>
 </head>
 <body>
@@ -199,7 +212,7 @@ button.card.deal{animation:dealin .5s cubic-bezier(.2,.8,.3,1) backwards}
 <section id="game" class="wrap" hidden>
   <div class="top">
     <h2 id="roundTitle"></h2>
-    <div class="right"><span class="codepill" id="gameCode"></span><button class="btn ghost mute"></button><button class="btn ghost" id="leaveBtn2">Leave</button></div>
+    <div class="right"><span class="codepill" id="gameCode"></span><button class="btn ghost" id="viewBtn"></button><button class="btn ghost" id="modeBtn"></button><button class="btn ghost mute"></button><button class="btn ghost" id="leaveBtn2">Leave</button></div>
   </div>
   <div class="game-grid">
     <div>
@@ -225,11 +238,13 @@ button.card.deal{animation:dealin .5s cubic-bezier(.2,.8,.3,1) backwards}
   </div>
 </section>
 
+<script src="/static/three.min.js"></script>
+<script src="/static/scene3d.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const FACE = {King:'K', Queen:'Q', Ace:'A', Joker:'★'};
-let rendered = {round:-1, seq:-1}, lastSig = '';
+let rendered = {round:-1, seq:-1}, lastSig = '', use3d = false, modeInit = false;
 let ws = null, S = null, session = null, selected = new Set(), selKey = '', wantClose = false;
 try { session = JSON.parse(localStorage.getItem('lb_session') || 'null'); } catch(e) {}
 
@@ -264,6 +279,7 @@ function handle(m){
     S = m;
     if (prev && sig === lastSig){ renderChat(); return; }
     lastSig = sig; sfx(prev, m); render();
+    if (use3d) Scene3D.sync(prev, m);
   } else if (m.type === 'error'){
     if (!S){ // failed to join or resume
       session = null; localStorage.removeItem('lb_session'); wantClose = true;
@@ -397,9 +413,23 @@ function cylinder(seat, cls){
 }
 
 function render(){
-  if (S.phase === 'lobby') return renderLobby();
-  show('game'); renderGame();
+  if (S.phase === 'lobby'){ if (window.Scene3D) Scene3D.setActive(false); return renderLobby(); }
+  show('game');
+  if (!modeInit){ modeInit = true; applyMode(); }
+  if (use3d) Scene3D.setActive(true);
+  renderGame();
 }
+function applyMode(){
+  const felt = $('#felt'), ok = localStorage.getItem('lb_view') !== '2d' && window.THREE && window.Scene3D && Scene3D.supported();
+  use3d = !!ok && Scene3D.init(felt);
+  felt.classList.toggle('stage3d', use3d);
+  if (window.Scene3D) Scene3D.setActive(use3d);
+  $('#modeBtn').textContent = use3d ? '2D mode' : '3D mode';
+  $('#viewBtn').hidden = !use3d;
+  $('#viewBtn').textContent = use3d && Scene3D.getView() === 'fp' ? 'View: first-person' : 'View: overview';
+}
+$('#modeBtn').onclick = () => { localStorage.setItem('lb_view', use3d ? '2d' : '3d'); applyMode(); if (use3d && S) Scene3D.sync(null, S); };
+$('#viewBtn').onclick = () => { Scene3D.setView(Scene3D.getView() === 'fp' ? 'ov' : 'fp'); applyMode(); };
 
 function renderLobby(){
   show('lobby');
@@ -427,7 +457,7 @@ function renderGame(){
   const myTurn = S.phase === 'playing' && S.current === S.you && me && me.alive;
   const newRound = S.round !== rendered.round, newPlay = !newRound && S.seq !== rendered.seq;
   const rv = S.phase === 'reveal' ? S.result : null;
-  $('#felt').className = 'felt' + (rv && rv.died ? ' bang' : '');
+  $('#felt').classList.toggle('bang', !!(rv && rv.died && !use3d));
   $('#gameCode').textContent = S.code;
   $('#roundTitle').textContent = `Round ${S.round}`;
   $('#tc').textContent = S.table ? S.table + 's' : '';
@@ -488,6 +518,7 @@ function renderChat(){
 
 function renderOverlay(){
   const o = $('#overlay'), r = S.result;
+  o.classList.toggle('final', S.phase === 'over');
   if (S.phase === 'reveal' && r){
     const key = 'r' + S.seq;
     if (o.dataset.key !== key){
