@@ -100,40 +100,99 @@ function makeGun() {
 
 /* ----------------------------------------------------------- characters */
 function limb(len, r, mat) { const m = cyl(r, r * .85, len, mat, 0, -len / 2, 0, 8); return m; }
+const STYLES = [
+  {name: 'duster',  coat: 0x23375a, vest: 0x2b2118, shirt: 0x3a3328, skin: 0xd9a47a, hair: 0x5a4630, hairLen: 0, beard: 2, stache: 1, hat: 0x2b1c12, band: 0x8a6a3a, coatLong: 1, lapel: 1, gloves: 1, holsters: ['r']},
+  {name: 'vest',    coat: 0x4a3a2a, vest: 0x4a3a2a, shirt: 0xd8d2c2, skin: 0xc48a63, hair: 0x3a2a1a, hairLen: 1, beard: 1, stache: 1, hat: 0x3a2a1c, band: 0x1a120c, rolled: 1, bandolier: 1, holsters: ['r']},
+  {name: 'frock',   coat: 0x16161a, vest: 0x7a1f26, shirt: 0xe8e2d2, skin: 0xe3b48c, hair: 0x3a3a3a, hairLen: 0, beard: 3, stache: 1, hat: 0x141414, band: 0x7a1f26, coatLong: 1, lapel: 1, chain: 1, holsters: ['r', 'l']},
+  {name: 'leather', coat: 0x4b3626, vest: 0x4b3626, shirt: 0x8a2a22, skin: 0xd2996f, hair: 0xc8b078, hairLen: 2, beard: 1, stache: 0, hat: 0x7a5a38, band: 0x3a2a1a, coatLong: 1, fur: 1, gloves: 1, holsters: ['r', 'l']},
+  {name: 'sash',    coat: 0x1e2330, vest: 0x1e2330, shirt: 0x9a9486, skin: 0xb87c58, hair: 0x141414, hairLen: 2, beard: 0, stache: 0, hat: 0, band: 0x8a2f26, rolled: 1, sash: 0x8a2f26, bandolier: 1, holsters: ['r']},
+  {name: 'poncho',  coat: 0x2a2a30, vest: 0x2a2a30, shirt: 0xb8b09a, skin: 0xc9966c, hair: 0x1a1a1a, hairLen: 1, beard: 3, stache: 1, hat: 0x2a2018, band: 0xc8a04a, poncho: 1, gloves: 1, holsters: ['r']}];
+let grainT = null, ponchoT = null;
+function grain() {
+  return grainT || (grainT = tex(128, 128, (x, w, h) => {
+    x.fillStyle = '#d8d8d8'; x.fillRect(0, 0, w, h);
+    for (let i = 0; i < 2600; i++) { const v = rnd(150, 255) | 0; x.fillStyle = `rgba(${v},${v},${v},${rnd(.1, .5)})`; x.fillRect(rnd(0, w), rnd(0, h), rnd(1, 3), rnd(1, 3)); }
+    for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(60,40,20,${rnd(.05, .18)})`; x.beginPath(); x.ellipse(rnd(0, w), rnd(0, h), rnd(3, 12), rnd(2, 8), rnd(0, PI), 0, TAU); x.fill(); }
+  }, [2, 2]));
+}
+function ponchoTex() {
+  return ponchoT || (ponchoT = tex(256, 128, (x, w, h) => {
+    x.fillStyle = '#c9b68a'; x.fillRect(0, 0, w, h); const cols = ['#8a2f26', '#e8dcc0', '#2a2018', '#8a2f26'];
+    for (let i = 0; i < 8; i++) { x.fillStyle = cols[i % 4]; x.fillRect(0, i * 16 + 3, w, 9); x.fillStyle = 'rgba(0,0,0,.25)'; for (let k = 0; k < w; k += 16) x.fillRect(k, i * 16 + 3, 8, 9); }
+    for (let i = 0; i < 1500; i++) { x.fillStyle = `rgba(30,20,10,${rnd(.03, .12)})`; x.fillRect(rnd(0, w), rnd(0, h), 2, 2); }
+  }, [3, 1]));
+}
 function makeChar(seat, idx, a) {
-  const pal = PAL[idx % PAL.length], M = c => std(c, .85);
-  const g = new THREE.Group(), c = {id: seat.id, g, pal, fallen: false, spin: 0, laugh: 0, lean: 0, yaw: 0, ph: rnd(0, 6), key: '', arm: {}, stack: -1};
+  const st = STYLES[idx % STYLES.length], M = c => std(c, .88, 0, {map: grain()}), SK = std(st.skin, .7);
+  const g = new THREE.Group(), c = {id: seat.id, g, st, fallen: false, spin: 0, laugh: 0, lean: 0, yaw: 0, ph: rnd(0, 6), key: '', arm: {}, stack: -1};
   g.position.set(Math.sin(a) * SR, 0, Math.cos(a) * SR); g.rotation.y = a + PI;
   const wood = std(0x5a3a1e, .8);
   g.add(bx(.5, .06, .5, wood, 0, .5, -.03)); g.add(bx(.5, .62, .05, wood, 0, .82, -.3));
   for (const lx of [-.22, .22]) for (const lz of [-.24, .2]) g.add(cyl(.025, .025, .5, wood, lx, .25, lz, 6));
-  const pants = M(0x2a2f3a), boot = M(0x1a120c);
+  const pants = M(0x2a2420), boot = std(0x1a120c, .6);
   for (const s of [-1, 1]) {
-    g.add(bx(.15, .15, .42, pants, s * .12, .6, .2)); g.add(bx(.13, .48, .13, pants, s * .12, .32, .4)); g.add(bx(.14, .09, .26, boot, s * .12, .06, .46));
+    g.add(bx(.15, .15, .42, pants, s * .12, .6, .2)); g.add(bx(.13, .48, .13, pants, s * .12, .32, .4));
+    g.add(bx(.145, .1, .27, boot, s * .12, .07, .47)); g.add(bx(.15, .22, .15, boot, s * .12, .2, .4));
+    g.add(bx(.04, .03, .06, std(0xaaaaaa, .3, .9), s * .12, .06, .35));
   }
   const body = new THREE.Group(); body.position.y = .6; g.add(body); c.body = body;
-  const torso = cyl(.2, .25, .62, M(pal.coat), 0, .31, 0, 14); body.add(torso); c.torso = torso;
-  const vest = cyl(.205, .255, .4, M(0x3a2a1e), 0, .26, 0, 14); vest.scale.set(1, 1, 1.02); body.add(vest);
-  const belt = mesh(new THREE.TorusGeometry(.235, .022, 6, 16), M(0x1a120c), 0, .06, 0); belt.rotation.x = PI / 2; body.add(belt);
-  body.add(bx(.05, .04, .02, std(0xc8a04a, .3, .8), 0, .06, .24));
-  const bandana = mesh(new THREE.TorusGeometry(.115, .04, 6, 14), M(pal.band), 0, .64, 0); bandana.rotation.x = PI / 2 + .25; body.add(bandana);
-  const head = new THREE.Group(); head.position.set(0, .8, 0); body.add(head); c.head = head;
-  const skull = mesh(new THREE.SphereGeometry(.16, 18, 14), M(pal.skin), 0, 0, 0); skull.scale.set(1, 1.1, 1); head.add(skull);
-  const nose = mesh(new THREE.ConeGeometry(.025, .07, 6), M(pal.skin), 0, -.01, .165); nose.rotation.x = PI / 2; head.add(nose);
-  for (const s of [-1, 1]) {
-    head.add(mesh(new THREE.SphereGeometry(.018, 8, 6), M(0x111111), s * .06, .03, .148, false));
-    const brow = bx(.07, .014, .02, M(pal.hair), s * .06, .075, .148); brow.rotation.z = -s * .15; head.add(brow);
-    head.add(bx(.03, .09, .03, M(pal.hair), s * .16, -.02, .02));
+  const top = st.rolled ? st.shirt : st.coat;
+  const torso = cyl(.2, .25, .62, M(top), 0, .31, 0, 14); body.add(torso); c.torso = torso;
+  if (st.vest !== top || st.rolled) { const v = cyl(.208, .258, .42, M(st.vest), 0, .26, 0, 14); v.scale.set(1, 1, 1.03); body.add(v); }
+  if (st.lapel) for (const s of [-1, 1]) { const l = bx(.06, .34, .02, M(st.coat), s * .1, .43, .212); l.rotation.z = -s * .3; body.add(l); }
+  if (st.fur) body.add(mesh(new THREE.TorusGeometry(.17, .06, 6, 16), std(0xcdbb94, 1), 0, .66, 0)).rotation.x = PI / 2;
+  if (st.coatLong) { const sk = mesh(new THREE.CylinderGeometry(.27, .44, .62, 20, 1, true, .4, TAU - .8), new THREE.MeshStandardMaterial({color: st.coat, roughness: .9, map: grain(), side: THREE.DoubleSide}), 0, -.2, -.02); body.add(sk); }
+  if (st.poncho) {
+    const pm = new THREE.MeshStandardMaterial({map: ponchoTex(), roughness: 1, side: THREE.DoubleSide});
+    const pn = mesh(new THREE.CylinderGeometry(.19, .46, .46, 22, 1, true), pm, 0, .5, 0); body.add(pn);
+    const pf = mesh(new THREE.CylinderGeometry(.19, .3, .3, 16, 1, true), pm, 0, .6, 0); pf.scale.set(1.5, 1, 1.35); body.add(pf);
   }
-  head.add(bx(.13, .028, .03, M(pal.hair), 0, -.06, .15)); head.add(bx(.06, .01, .02, M(0x6a2a22), 0, -.095, .15));
+  const belt = mesh(new THREE.TorusGeometry(.238, .024, 6, 18), std(0x3a2414, .6), 0, .06, 0); belt.rotation.x = PI / 2; body.add(belt);
+  body.add(bx(.06, .045, .02, std(0xc8a04a, .3, .85), 0, .06, .245));
+  if (st.sash) { const sh = mesh(new THREE.TorusGeometry(.245, .05, 6, 18), M(st.sash), 0, .16, 0); sh.rotation.x = PI / 2; body.add(sh); body.add(bx(.07, .24, .02, M(st.sash), .1, .0, .25)); }
+  if (st.bandolier) {
+    const th = .75, d = new V(-Math.sin(th), Math.cos(th), 0), strap = bx(.07, .8, .02, std(0x3a2414, .6), 0, .33, .232); strap.rotation.z = th; body.add(strap);
+    for (let i = -4; i <= 4; i++) { const cc = cyl(.011, .011, .055, std(0xc8a04a, .3, .9), d.x * i * .065, .33 + d.y * i * .065, .246, 6); cc.rotation.z = th; body.add(cc); }
+  }
+  if (st.chain) { body.add(mesh(new THREE.TorusGeometry(.07, .006, 4, 12), std(0xd4b24a, .3, .9), .04, .2, .23, false)); }
+  for (const side of st.holsters) {
+    const sx = side === 'r' ? -.27 : .27, h = new THREE.Group(); h.position.set(sx, -.07, .03); h.rotation.x = -.15; body.add(h);
+    h.add(bx(.075, .22, .06, std(0x4a2a14, .55), 0, -.04, 0)); h.add(bx(.085, .03, .07, std(0x2a160a, .5), 0, .08, 0));
+    const hg = makeGun(); hg.scale.setScalar(.9); hg.position.set(0, .02, .005); hg.rotation.x = .1; h.add(hg); if (side === 'r') c.holGun = hg;
+    body.add(bx(.02, .1, .02, std(0x2a160a, .6), sx * .9, .02, .02));
+  }
+  const head = new THREE.Group(); head.position.set(0, .8, 0); body.add(head); c.head = head;
+  const skull = mesh(new THREE.SphereGeometry(.16, 18, 14), SK, 0, 0, 0); skull.scale.set(1, 1.1, 1); head.add(skull);
+  head.add(mesh(new THREE.ConeGeometry(.026, .07, 6), SK, 0, -.01, .165)).rotation.x = PI / 2;
+  const hairM = std(st.hair, .95);
+  for (const s of [-1, 1]) {
+    head.add(mesh(new THREE.SphereGeometry(.018, 8, 6), std(0x111111, .3), s * .06, .03, .148, false));
+    const brow = bx(.075, .016, .022, hairM, s * .06, .074, .148); brow.rotation.z = -s * .15; head.add(brow);
+    head.add(bx(.03, .05, .03, SK, s * .16, -.01, .0));
+  }
+  head.add(mesh(new THREE.SphereGeometry(.17, 16, 10, 0, TAU, 0, PI * .5), hairM, 0, .015, -.005, false));
+  if (st.hairLen >= 1) { head.add(bx(.3, .16, .08, hairM, 0, -.03, -.13)); for (const s of [-1, 1]) head.add(bx(.05, .14, .08, hairM, s * .15, -.04, -.04)); }
+  if (st.hairLen >= 2) { head.add(bx(.28, .34, .06, hairM, 0, -.2, -.15)); for (const s of [-1, 1]) head.add(bx(.06, .28, .07, hairM, s * .15, -.17, -.03)); }
+  const beardM = std(new THREE.Color(st.skin).lerp(new THREE.Color(st.hair), st.beard === 1 ? .35 : 1).getHex(), 1);
+  if (st.beard === 1) head.add(mesh(new THREE.SphereGeometry(.125, 12, 8), beardM, 0, -.075, .045, false)).scale.set(1.1, .8, .95);
+  if (st.beard === 2) { head.add(mesh(new THREE.SphereGeometry(.13, 12, 8), beardM, 0, -.1, .05, false)).scale.set(1.15, 1, 1); head.add(bx(.1, .09, .06, beardM, 0, -.17, .12)); }
+  if (st.beard === 3) head.add(bx(.05, .08, .04, beardM, 0, -.12, .15));
+  if (st.stache) head.add(bx(.15, .03, .035, hairM, 0, -.06, .152));
+  head.add(bx(.06, .01, .02, std(0x6a2a22, .8), 0, -.095, .152));
   const hat = new THREE.Group(); hat.position.y = .12; head.add(hat); c.hat = hat;
-  hat.add(cyl(.3, .3, .02, M(pal.hat), 0, 0, 0, 24)); hat.add(cyl(.15, .17, .17, M(pal.hat), 0, .09, 0, 18));
-  hat.add(cyl(.172, .172, .03, M(pal.band), 0, .035, 0, 18)); hat.add(cyl(.12, .12, .01, M(pal.hat), 0, .18, 0, 14));
+  if (st.hat) {
+    hat.add(cyl(.31, .31, .02, M(st.hat), 0, 0, 0, 26));
+    for (const s of [-1, 1]) { const up = cyl(.08, .08, .02, M(st.hat), s * .3, .03, 0, 8); up.rotation.z = s * .5; hat.add(up); }
+    hat.add(cyl(.15, .172, .18, M(st.hat), 0, .09, 0, 18)); hat.add(cyl(.172, .172, .035, M(st.band), 0, .035, 0, 18));
+    const pinch = bx(.14, .03, .02, M(st.hat), 0, .185, .13); hat.add(pinch); hat.add(cyl(.12, .12, .012, M(st.hat), 0, .18, 0, 14));
+  } else { const hb = mesh(new THREE.TorusGeometry(.165, .02, 6, 18), M(st.band), 0, .06, 0); hb.rotation.x = PI / 2; hat.add(hb); }
   for (const [k, s] of [['r', -1], ['l', 1]]) {
     const sh = new THREE.Group(); sh.position.set(s * .29, .58, 0); body.add(sh);
-    sh.add(mesh(new THREE.SphereGeometry(.075, 10, 8), M(pal.coat), 0, 0, 0)); sh.add(limb(.3, .06, M(pal.coat)));
-    const el = new THREE.Group(); el.position.y = -.3; sh.add(el); el.add(limb(.27, .05, M(pal.coat)));
-    const hand = mesh(new THREE.SphereGeometry(.052, 10, 8), M(pal.skin), 0, -.3, 0); el.add(hand);
+    sh.add(mesh(new THREE.SphereGeometry(.078, 10, 8), M(top), 0, 0, 0)); sh.add(limb(.3, .062, M(top)));
+    const el = new THREE.Group(); el.position.y = -.3; sh.add(el);
+    el.add(limb(.27, .052, st.rolled ? SK : M(top)));
+    if (st.rolled) { const cuff = mesh(new THREE.TorusGeometry(.056, .016, 5, 10), M(st.shirt), 0, -.02, 0); cuff.rotation.x = PI / 2; el.add(cuff); }
+    const hand = mesh(new THREE.SphereGeometry(.054, 10, 8), st.gloves ? std(0x1c1410, .6) : SK, 0, -.3, 0); el.add(hand);
     c.arm[k] = {sh, el, hand, cur: Object.assign({}, REST[k])};
   }
   c.tgt = {r: Object.assign({}, REST.r), l: Object.assign({}, REST.l)};
@@ -283,14 +342,14 @@ function reveal(r) {
       fpGun.visible = true; fpGun.rotation.set(-PI / 2, 0, 0); fpGun.position.set(.3, -.5, -.5);
       tween(.7, p => { fpGun.position.set(lerp(.3, .03, p), lerp(-.5, -.07, p), lerp(-.5, -.46, p)); fpGun.rotation.set(-PI / 2, 0, lerp(.5, 0, p)); }, 0, easeO);
     } else {
-      L.gun.visible = true; L.tgt.r = Object.assign({}, POSE.aim); L.lean = .1;
+      L.gun.visible = true; if (L.holGun) L.holGun.visible = false; L.tgt.r = Object.assign({}, POSE.aim); L.lean = .1;
       headWorld(L, v1); v2.set(v1.x, 0, v1.z).normalize(); v3.set(-v2.z, 0, v2.x);
       cine = {pos: new V().copy(v1).addScaledVector(v2, -1.2).addScaledVector(v3, .3).setY(1.5), look: new V(v1.x, 1.38, v1.z)};
     }
   });
   at(1.75, () => { L.spin = 0; });
   at(1.8, () => fire(r, L, fpMe));
-  at(4.1, () => { cine = null; fpGun.visible = false; L.gun.visible = false; relax(L); });
+  at(4.1, () => { cine = null; fpGun.visible = false; L.gun.visible = false; if (L.holGun && !L.fallen) L.holGun.visible = true; relax(L); });
 }
 function flashAt(p, k) { flashSprite.position.copy(p); flashSprite.scale.setScalar(1.3 * k); flashSprite.material.opacity = 1; flashLight.position.copy(p); flashLight.intensity = 14 * k; }
 function smoke(p, n) {
@@ -437,6 +496,6 @@ window.Scene3D = {
   },
   sync, setActive(a) { active = !!a; if (a) { W = H = 0; } },
   setView(v) { view = v; if (v === 'ov') orbitYaw = 0; }, getView: () => view, isReady: () => ready,
-  _dbg: {snapCine() { if (cine) { camPos.copy(cine.pos); camLook.copy(cine.look); } }, chars, get T() { return T; }, get scene() { return scene; }, get cam() { return cam; }, POSE, SR, TY, get S() { return S; }, reveal, fire, playCards}
+  _dbg: {setCine(p, l) { cine = p ? {pos: new V(...p), look: new V(...l)} : null; }, snapCine() { if (cine) { camPos.copy(cine.pos); camLook.copy(cine.look); } }, chars, get T() { return T; }, get scene() { return scene; }, get cam() { return cam; }, POSE, SR, TY, get S() { return S; }, reveal, fire, playCards}
 };
 })();
