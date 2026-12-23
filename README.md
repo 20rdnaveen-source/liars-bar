@@ -28,12 +28,17 @@ Deck size: 2 to 4 players use 6 of each rank + 2 Jokers (20). 5 players: 8 + 3 (
 ## 3D saloon
 The game opens in a 3D western saloon (Three.js, bundled in `static/three.min.js`, no internet needed). Rigged cowboys sit around a felt table, play 3D cards, and the loser puts a revolver to their own head: cylinder spin, click or bang, smoke, hat toss, fall, camera shake and slow-mo. Use **View** to switch between first-person and overview (drag to orbit the overview), and **2D mode** if your device struggles with 3D. Characters are built in code in `static/scene3d.js` (`makeChar`); the palette list `PAL` sets their looks.
  
+## Character models
+The six outlaws are realistic human GLB models in `static/models/` (outlaw1.glb to outlaw6.glb). They are static meshes, so `static/outlaws.js` builds a skeleton and skin weights for each one at load time (hips, spine, head, two arms) and `scene3d.js` poses them with two-bone IK. To swap a character, replace the GLB and update its joint positions in `JOINTS` in `outlaws.js`. Check each model's license (credit authors where required, for example CC-BY). If the models fail to load, the game falls back to the built-in low-poly cowboys.
+ 
 ## Files
 - `game.py`: rules engine and bot AI (no networking)
 - `server.py`: FastAPI + WebSocket rooms, bot timers, reconnects
 - `static/index.html`: browser UI, lobby, HUD, sound
 - `static/scene3d.js`: the 3D saloon, characters, cards and gunshot cinematics
-- `static/three.min.js`: Three.js r128 (bundled)
+- `static/outlaws.js`: auto-rigs the human GLB models
+- `static/GLTFLoader.js`, `static/three.min.js`: Three.js r128 (bundled)
+- `static/models/`: the six character models
 - `test_server.py`: end-to-end smoke test (`python test_server.py`)
  
 If a player's connection drops, a bot plays their seat until they reopen the page (the same browser rejoins automatically).

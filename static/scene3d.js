@@ -14,14 +14,14 @@ const PAL = [
   {coat: 0x5a5a3a, hat: 0x6b4a2a, skin: 0xb87c58, band: 0xe8e0c8, hair: 0x2a2a2a},
   {coat: 0x3a2a1a, hat: 0xb89a6a, skin: 0xd2996f, band: 0x7a2a8a, hair: 0x6a4a2a},
   {coat: 0x7a2a22, hat: 0x222a33, skin: 0xc9966c, band: 0x3a6fa0, hair: 0x1a1a1a}];
-const REST = {r: {sx: -.95, sz: -.12, ex: -.7, ez: 0}, l: {sx: -.95, sz: .12, ex: -.7, ez: 0}};
+const REST = {r: {n: 'rest', sx: -.95, sz: -.12, ex: -.7, ez: 0}, l: {n: 'rest', sx: -.95, sz: .12, ex: -.7, ez: 0}};
 const POSE = {
-  play: {sx: -1.3, sz: -.1, ex: -.35, ez: 0},
-  point: {sx: -1.45, sz: -.2, ex: -.05, ez: 0},
-  aim: {sx: .2, sz: -.8, ex: 0, ez: -3.0},
-  up: {sx: -2.9, sz: 0, ex: -.3, ez: 0},
-  guard: {sx: -1.6, sz: .5, ex: -1.9, ez: 0},
-  limp: {sx: .3, sz: .3, ex: -.2, ez: 0}};
+  play: {n: 'play', sx: -1.3, sz: -.1, ex: -.35, ez: 0},
+  point: {n: 'point', sx: -1.45, sz: -.2, ex: -.05, ez: 0},
+  aim: {n: 'aim', sx: .2, sz: -.8, ex: 0, ez: -3.0},
+  up: {n: 'up', sx: -2.9, sz: 0, ex: -.3, ez: 0},
+  guard: {n: 'guard', sx: -1.6, sz: .5, ex: -1.9, ez: 0},
+  limp: {n: 'limp', sx: .3, sz: .3, ex: -.2, ez: 0}};
 
 let R, scene, cam, box, canvas, flashEl, W = 0, H = 0, ready = false, active = false, view = 'fp', S = null;
 let T = 0, slowUntil = 0, lastNow = 0, shake = 0, charKey = '', round = -1;
@@ -179,7 +179,7 @@ function makeChar(seat, idx, a) {
   if (st.beard === 3) head.add(bx(.05, .08, .04, beardM, 0, -.12, .15));
   if (st.stache) head.add(bx(.15, .03, .035, hairM, 0, -.06, .152));
   head.add(bx(.06, .01, .02, std(0x6a2a22, .8), 0, -.095, .152));
-  const hat = new THREE.Group(); hat.position.y = .12; head.add(hat); c.hat = hat;
+  const hat = new THREE.Group(); hat.position.y = .12; head.add(hat); c.hat = hat; hat.userData.home = {parent: head, pos: new V(0, .12, 0)};
   if (st.hat) {
     hat.add(cyl(.31, .31, .02, M(st.hat), 0, 0, 0, 26));
     for (const s of [-1, 1]) { const up = cyl(.08, .08, .02, M(st.hat), s * .3, .03, 0, 8); up.rotation.z = s * .5; hat.add(up); }
@@ -223,13 +223,91 @@ function labelTex(c, seat, turn) {
   if (c.label.material.map) c.label.material.map.dispose(); c.label.material.map = t; c.label.material.needsUpdate = true;
 }
 
+/* ------------------------------------------------ model-based characters */
+const WRIST = {rest: [.2, 1.0, .38], play: [.1, 1.0, .62], point: [.12, 1.42, .7], up: [.22, 2.0, .05], guard: [.16, 1.5, .3], limp: [.25, .82, .02]};
+const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion(), qd = new THREE.Quaternion(), ee = new THREE.Euler(), m4 = new THREE.Matrix4();
+function ik2(S, W, l1, l2, pole, out) {                 // returns elbow position; out = {u, f} unit directions
+  const d0 = v3.copy(W).sub(S), dist = clamp(d0.length(), .05, l1 + l2 - .005), u = d0.normalize();
+  const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
+  const pp = pole.clone(); pp.addScaledVector(u, -pp.dot(u)); if (pp.lengthSq() < 1e-6) pp.set(0, -1, 0); pp.normalize();
+  const E = S.clone().addScaledVector(u, a).addScaledVector(pp, h), Wc = S.clone().addScaledVector(u, dist);
+  out.u = E.clone().sub(S).normalize(); out.f = Wc.sub(E).normalize(); return E;
+}
+function makeModelChar(seat, idx, a) {
+  const inst = window.Outlaws && Outlaws.instance(idx); if (!inst) return null;
+  const B = inst.bones, bd = inst.bind, g = new THREE.Group();
+  const c = {id: seat.id, g, model: true, inst, B, bd, fallen: false, spin: 0, laugh: 0, lean: 0, yaw: 0, ph: rnd(0, 6), key: '', stack: -1, arm: {}, baseLean: .2, sLean: .2, sYaw: 0, hp: 0, hy: 0};
+  g.position.set(Math.sin(a) * SR, 0, Math.cos(a) * SR); g.rotation.y = a + PI; g.add(inst.root);
+  c.head = new THREE.Object3D(); c.head.position.copy(bd.head).sub(bd.neck); B.head.add(c.head);
+  c.hat = inst.hat || new THREE.Object3D(); if (!inst.hat) B.head.add(c.hat);
+  for (const [k, fa, wr, el] of [['r', B.faR, bd.wrR, bd.elR], ['l', B.faL, bd.wrL, bd.elL]]) {
+    const hand = new THREE.Object3D(); hand.position.copy(wr).sub(el); fa.add(hand); c.arm[k] = {hand};
+  }
+  c.len = {L: [bd.elL.distanceTo(bd.shL), bd.wrL.distanceTo(bd.elL)], R: [bd.elR.distanceTo(bd.shR), bd.wrR.distanceTo(bd.elR)]};
+  c.bindU = {L: bd.elL.clone().sub(bd.shL).normalize(), R: bd.elR.clone().sub(bd.shR).normalize()};
+  c.bindF = {L: bd.wrL.clone().sub(bd.elL).normalize(), R: bd.wrR.clone().sub(bd.elR).normalize()};
+  c.wt = {L: new V(...WRIST.rest), R: new V(-WRIST.rest[0], WRIST.rest[1], WRIST.rest[2])};
+  c.pole = {L: new V(.5, -1, -.3), R: new V(-.5, -1, -.3)};
+  c.tgt = {r: Object.assign({}, REST.r), l: Object.assign({}, REST.l)};
+  c.gun = makeGun(); c.gun.visible = false; c.gun.position.copy(bd.wrR).sub(bd.elR); B.faR.add(c.gun); c.holGun = null;
+  c.stackG = new THREE.Group(); g.add(c.stackG);
+  c.label = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, depthTest: false}));
+  c.label.position.set(g.position.x, 2.08, g.position.z); c.label.scale.set(.85, .37, 1); c.label.renderOrder = 10;
+  scene.add(g); scene.add(c.label);
+  return c;
+}
+function poseTarget(c, side) {
+  const name = (side === 'R' ? c.tgt.r : c.tgt.l).n || 'rest', sg = side === 'R' ? -1 : 1, bd = c.bd;
+  if (name === 'aim' && side === 'R') { c.head.getWorldPosition(v1); c.g.worldToLocal(v1); return {w: new V(v1.x - .34, v1.y - .07, v1.z), pole: new V(-1, -.15, 0)}; }
+  const w = WRIST[name] || WRIST.rest;
+  return {w: new V(w[0] * sg, w[1], w[2]), pole: name === 'up' ? new V(.3 * sg, -.3, -1) : new V(.5 * sg, -1, -.3)};
+}
+function updateModelChar(c, dt, t) {
+  const B = c.B, bd = c.bd, u = Math.min(1, dt * 6), laughing = c.laugh > T;
+  const wantLean = c.fallen ? 0 : c.baseLean + c.lean + (laughing ? -.12 : 0);
+  c.sLean += (wantLean - c.sLean) * u; c.sYaw += (c.yaw - c.sYaw) * Math.min(1, dt * 4);
+  const br = Math.sin(t * 1.6 + c.ph) * .012 + (laughing ? Math.sin(t * 17 + c.ph) * .03 : 0);
+  ee.set(c.sLean + br, c.sYaw, 0); B.spine.quaternion.setFromEuler(ee);
+  // head look
+  let f = null; if (S.phase === 'reveal' && S.result) f = chars.get(S.result.loser); else if (S.phase === 'playing' && S.current != null) f = chars.get(S.current);
+  if (f && f !== c && !f.fallen) f.head.getWorldPosition(v1); else v1.set(0, 1.1, 0);
+  c.g.worldToLocal(v1);
+  let hy = clamp(Math.atan2(v1.x, v1.z) - c.sYaw, -1.0, 1.0) + Math.sin(t * .7 + c.ph) * .05, hp = clamp(Math.atan2(bd.head.y - v1.y, Math.hypot(v1.x, v1.z)), -.4, .45) - c.sLean * .8;
+  if (c.fallen) { hy = 0; hp = .5; } else if (laughing) hp -= .3 + Math.sin(t * 17) * .08;
+  c.hy += (hy - c.hy) * Math.min(1, dt * 4); c.hp += (hp - c.hp) * Math.min(1, dt * 4);
+  ee.set(c.hp, c.hy, 0); B.head.quaternion.setFromEuler(ee);
+  // arms: two-bone IK toward the wrist target of the current pose
+  const spineQ = B.spine.quaternion, out = {};
+  for (const side of ['L', 'R']) {
+    const tg = poseTarget(c, side), k = 1 - Math.exp(-dt * 7);
+    c.wt[side].lerp(tg.w, k); c.pole[side].lerp(tg.pole, k);
+    const sh = side === 'L' ? bd.shL : bd.shR, [l1, l2] = c.len[side];
+    const Sa = sh.clone().sub(bd.hip).applyQuaternion(spineQ).add(bd.hip);
+    ik2(Sa, c.wt[side], l1, l2, c.pole[side], out);
+    const ua = B['ua' + side], fa = B['fa' + side];
+    qa.setFromUnitVectors(c.bindU[side], out.u);                         // upper arm, world (group) space
+    qb.copy(spineQ).invert().multiply(qa); ua.quaternion.copy(qb);
+    qc.setFromUnitVectors(c.bindF[side], out.f);                         // forearm, world space
+    if (bd.roll) { qd.setFromAxisAngle(out.f, (side === 'L' ? 1 : -1) * bd.roll); qc.premultiply(qd); }   // turn palms down
+    fa.quaternion.copy(qa).invert().multiply(qc);
+    if (side === 'R') {                                                  // keep the revolver along the forearm, grip down
+      const barrel = out.f, down = new V(0, -1, 0).addScaledVector(barrel, barrel.y).normalize();
+      const gy = barrel.clone().negate(), gz = down.clone().negate(), gx = new V().crossVectors(gy, gz).normalize();
+      m4.makeBasis(gx, gy, gz); const qg = new THREE.Quaternion().setFromRotationMatrix(m4);
+      c.gun.quaternion.copy(qc).invert().multiply(qg);
+    }
+  }
+  if (c.spin) c.gun.userData.drum.rotation.y += dt * c.spin;
+}
+
 /* ------------------------------------------------------------- the room */
 function build() {
   scene = new THREE.Scene(); scene.background = new THREE.Color(0x0d0805); scene.fog = new THREE.FogExp2(0x1a0f08, .04);
   cam = new THREE.PerspectiveCamera(62, 1, .05, 60); scene.add(cam);
   backMat = std(0xffffff, .6, 0, {map: cardBack()}); sideMat = std(0xe9dcc0, .8);
-  scene.add(new THREE.HemisphereLight(0x8a6a4a, 0x1a0f08, .55));
-  const spot = new THREE.SpotLight(0xffd9a0, 2.6, 16, .75, .55, 1); spot.position.set(0, 4.3, 0); spot.target.position.set(0, TY, 0);
+  scene.add(new THREE.HemisphereLight(0xb08a62, 0x2a1a10, .7));
+  const fill = new THREE.PointLight(0xffd9a8, .55, 10, 1.5); fill.position.set(0, 2.6, 0); scene.add(fill);
+  const spot = new THREE.SpotLight(0xffd9a0, 1.9, 16, .75, .55, 1); spot.position.set(0, 4.3, 0); spot.target.position.set(0, TY, 0);
   spot.castShadow = true; spot.shadow.mapSize.set(1024, 1024); spot.shadow.bias = -.0006; scene.add(spot, spot.target);
   const floor = mesh(new THREE.PlaneGeometry(26, 26), std(0xffffff, .9, 0, {map: woodTex('#5a3a22', [7, 7])}), 0, 0, 0); floor.rotation.x = -PI / 2; floor.castShadow = false; scene.add(floor);
   const wallMat = std(0xffffff, .95, 0, {map: woodTex('#4a2f1c', [5, 2])});
@@ -285,6 +363,7 @@ function build() {
   flashLight = new THREE.PointLight(0xffb060, 0, 7, 2); scene.add(flashLight);
   const sm = new THREE.SpriteMaterial({map: glow('rgba(205,200,190,.7)', 'rgba(205,200,190,0)'), transparent: true, depthWrite: false});
   for (let i = 0; i < 16; i++) { const s = new THREE.Sprite(sm.clone()); s.visible = false; scene.add(s); puffs.push({s, v: new V(), age: 9, life: 1}); }
+  const camLight = new THREE.DirectionalLight(0xffe8cc, .45); camLight.position.set(0, 1, 2); camLight.target.position.set(0, 0, -1); cam.add(camLight, camLight.target);
   fpGun = makeGun(); fpGun.scale.setScalar(1.6); fpGun.visible = false; cam.add(fpGun);
 }
 function setSign(text) {
@@ -302,7 +381,8 @@ function buildChars() {
   for (const c of chars.values()) { scene.remove(c.g); scene.remove(c.label); }
   chars.clear(); hats.splice(0).forEach(h => scene.remove(h.m));
   const n = S.seats.length, me = Math.max(0, S.seats.findIndex(s => s.id === S.you));
-  S.seats.forEach((seat, i) => chars.set(seat.id, makeChar(seat, i, ((i - me) / n) * TAU)));
+  const useModels = window.Outlaws && Outlaws.ready();
+  S.seats.forEach((seat, i) => chars.set(seat.id, (useModels && makeModelChar(seat, i, ((i - me) / n) * TAU)) || makeChar(seat, i, ((i - me) / n) * TAU)));
 }
 function clearPile(animated) {
   const old = pileCards.splice(0); lastPlay = [];
@@ -378,7 +458,7 @@ function celebrate(wid) {
   const h = w.hat; scene.attach(h); const s = h.position.clone(), e = new V(s.x, 2.6, s.z);
   tween(.7, p => { h.position.lerpVectors(s, e, p); h.rotation.y += .2; }, .2, easeO);
   tween(.6, p => { h.position.lerpVectors(e, s.clone().setY(s.y + .2), p); }, .95, easeIO);
-  at(1.7, () => { w.head.add(h); h.position.set(0, .12, 0); h.rotation.set(0, 0, 0); });
+  at(1.7, () => { const home = h.userData.home; (home ? home.parent : w.head).add(h); h.position.copy(home ? home.pos : new V(0, .12, 0)); h.rotation.set(0, 0, 0); });
 }
 function refreshLabels(force) {
   if (!S) return;
@@ -391,7 +471,7 @@ function refreshLabels(force) {
 }
 function sync(prev, cur) {
   if (!ready) return; S = cur; if (cur.phase === 'lobby') return;
-  const key = cur.seats.map(s => s.id + ':' + s.name).join('|') + '#' + cur.you;
+  const key = cur.seats.map(s => s.id + ':' + s.name).join('|') + '#' + cur.you + (window.Outlaws && Outlaws.ready() ? 'm' : 'p');
   if (key !== charKey || cur.round < round) { buildChars(); charKey = key; clearPile(false); round = 0; }
   if (cur.round !== round) { if (round > 0) clearPile(true); round = cur.round; if (cur.table) setSign(cur.table + 's'); for (const c of chars.values()) relax(c); }
   const same = prev && prev.round === cur.round;
@@ -409,6 +489,7 @@ function sync(prev, cur) {
 
 /* ----------------------------------------------------------- frame loop */
 function updateChar(c, dt, t) {
+  if (c.model) return updateModelChar(c, dt, t);
   for (const k of ['r', 'l']) {
     const a = c.arm[k], g = c.tgt[k], u = Math.min(1, dt * 7);
     for (const p of ['sx', 'sz', 'ex', 'ez']) a.cur[p] += (g[p] - a.cur[p]) * u;
@@ -435,7 +516,7 @@ function camUpdate(real, now) {
   let fov = mode === 'fp' ? 62 : 52;
   if (me) { me.head.visible = mode !== 'fp' || !!cine; me.hat.visible = me.head.visible && !hats.some(h => h.m === me.hat) && !me.fallen; }
   if (mode === 'fp') {
-    me.head.getWorldPosition(v1); v2.set(v1.x, 0, v1.z).normalize(); v1.addScaledVector(v2, .08); v1.y += .03;
+    me.head.getWorldPosition(v1); v2.set(v1.x, 0, v1.z).normalize(); v1.addScaledVector(v2, me.model ? -.12 : .08); v1.y += .03;
     v1.x += Math.sin(now * .0006) * .01; v1.y += Math.sin(now * .0011) * .006;
     v3.set(0, 1.0, 0);
     let f = null; if (S.phase === 'playing' && S.current != null && S.current !== S.you) f = chars.get(S.current);
@@ -453,8 +534,10 @@ function camUpdate(real, now) {
   cam.position.copy(camPos); cam.lookAt(camLook);
   if (shake > .002) { cam.position.x += rnd(-1, 1) * shake * .09; cam.position.y += rnd(-1, 1) * shake * .09; cam.rotation.z += rnd(-1, 1) * shake * .03; shake *= Math.pow(.06, real); }
 }
+let swapCheck = 0;
 function frame(now) {
   requestAnimationFrame(frame);
+  if (S && S.phase !== 'lobby' && ++swapCheck % 20 === 0 && window.Outlaws && Outlaws.ready() && !charKey.endsWith('m')) sync(null, S);
   if (!active || !ready || !S || !box.clientWidth) return;
   if (box.clientWidth !== W || box.clientHeight !== H) resize();
   const real = Math.min(.05, (now - lastNow) / 1000 || .016); lastNow = now;
@@ -484,8 +567,8 @@ window.Scene3D = {
     try {
       canvas = document.createElement('canvas'); canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none';
       R = new THREE.WebGLRenderer({canvas, antialias: true}); R.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
-      R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.outputEncoding = THREE.sRGBEncoding; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.15;
-      box.prepend(canvas); build();
+      R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.outputEncoding = THREE.sRGBEncoding; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = .95;
+      box.prepend(canvas); build(); if (window.Outlaws) Outlaws.preload();
       flashEl = document.createElement('div'); flashEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle,#fff 0,#ffd9a0 40%,#b3261e 100%);z-index:1'; box.appendChild(flashEl);
       let dragging = false, lx = 0;
       canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; orbitIdle = 0; });
