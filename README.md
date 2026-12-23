@@ -28,7 +28,10 @@ Deck size: 2 to 4 players use 6 of each rank + 2 Jokers (20). 5 players: 8 + 3 (
 ## 3D saloon
 The game opens in a 3D western saloon (Three.js, bundled in `static/three.min.js`, no internet needed). Rigged cowboys sit around a felt table, play 3D cards, and the loser puts a revolver to their own head: cylinder spin, click or bang, smoke, hat toss, fall, camera shake and slow-mo. Use **View** to switch between first-person and overview (drag to orbit the overview), and **2D mode** if your device struggles with 3D. Characters are built in code in `static/scene3d.js` (`makeChar`); the palette list `PAL` sets their looks.
  
-## Character models
+## Rigged characters and animation
+The game prefers the Mixamo-rigged characters in `static/rigged/` (4 models, reused for seats 5 and 6) and the clips in `static/anims/`. Characters sit on chairs and play the Mixamo clips (idle, laughing, disbelief, cheering, hit reactions, pointing, falling back). `static/rigged.js` loads them and layers upper-body clips over the seated idle; `static/scene3d.js` adds head-look, lean, and arm IK for reaching to the cards and putting the revolver to the temple. To add more characters, rig them in Mixamo (T-pose, standard skeleton), download as FBX with skin, convert to GLB (FBX2glTF), and add the file name to `CHARS` in `rigged.js`. If these fail to load, the game falls back to the auto-rigged standing models, then to the low-poly cowboys.
+ 
+## Character models (fallback)
 The six outlaws are realistic human GLB models in `static/models/` (outlaw1.glb to outlaw6.glb). They are static meshes, so `static/outlaws.js` builds a skeleton and skin weights for each one at load time (hips, spine, head, two arms) and `scene3d.js` poses them with two-bone IK. To swap a character, replace the GLB and update its joint positions in `JOINTS` in `outlaws.js`. Check each model's license (credit authors where required, for example CC-BY). If the models fail to load, the game falls back to the built-in low-poly cowboys.
  
 ## Files
@@ -36,7 +39,9 @@ The six outlaws are realistic human GLB models in `static/models/` (outlaw1.glb 
 - `server.py`: FastAPI + WebSocket rooms, bot timers, reconnects
 - `static/index.html`: browser UI, lobby, HUD, sound
 - `static/scene3d.js`: the 3D saloon, characters, cards and gunshot cinematics
-- `static/outlaws.js`: auto-rigs the human GLB models
+- `static/rigged.js`, `static/SkeletonUtils.js`: Mixamo-rigged characters and animation layering
+- `static/rigged/`, `static/anims/`: rigged character GLBs and animation GLBs
+- `static/outlaws.js`: fallback auto-rig for the static GLB models
 - `static/GLTFLoader.js`, `static/three.min.js`: Three.js r128 (bundled)
 - `static/models/`: the six character models
 - `test_server.py`: end-to-end smoke test (`python test_server.py`)

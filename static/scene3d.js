@@ -24,7 +24,7 @@ const POSE = {
   limp: {n: 'limp', sx: .3, sz: .3, ex: -.2, ez: 0}};
 
 let R, scene, cam, box, canvas, flashEl, W = 0, H = 0, ready = false, active = false, view = 'fp', S = null;
-let T = 0, slowUntil = 0, lastNow = 0, shake = 0, charKey = '', round = -1;
+let frozen = false, T = 0, slowUntil = 0, lastNow = 0, shake = 0, charKey = '', round = -1;
 const tweens = [], sched = [], chars = new Map(), hats = [], puffs = [], hazes = [], lamps = [];
 let pile, pileCards = [], lastPlay = [], sign, fpGun, dust, flashSprite, flashLight, cine = null, orbitYaw = 0, orbitIdle = 0;
 const camPos = new V(0, 3, 6), camLook = new V(0, 1, 0), v1 = new V(), v2 = new V(), v3 = new V();
@@ -300,6 +300,96 @@ function updateModelChar(c, dt, t) {
   if (c.spin) c.gun.userData.drum.rotation.y += dt * c.spin;
 }
 
+/* ------------------------------------- Mixamo-rigged characters (seated, real animation) */
+const rqA = new THREE.Quaternion(), rqB = new THREE.Quaternion(), rqD = new THREE.Quaternion(), rA = new V(), rB = new V(), rC = new V(), rD = new V(), rE = new V();
+function rotBone(bone, q, w) {                       // apply a world-space rotation to a bone, blended by weight w
+  const orig = bone.quaternion.clone(); bone.getWorldQuaternion(rqA); bone.parent.getWorldQuaternion(rqB);
+  rqA.premultiply(q); const target = rqB.invert().multiply(rqA);
+  bone.quaternion.slerpQuaternions(orig, target, w === undefined ? 1 : w); bone.updateMatrixWorld(true);
+}
+function makeRiggedChar(seat, idx, a) {
+  const rig = window.Rigged && Rigged.instance(idx); if (!rig) return null;
+  const g = new THREE.Group(), c = {id: seat.id, g, rig, fallen: false, spin: 0, laugh: 0, lean: 0, yaw: 0, ph: rnd(0, 6), key: '', stack: -1, arm: {}, sLean: 0, sYaw: 0, hy: 0, hp: 0, prevR: 'rest', prevL: 'rest', prevLaugh: false, prevLean: false, curCue: null, ik: {w: 0, target: 0, mode: 'play'}};
+  g.position.set(Math.sin(a) * SR, 0, Math.cos(a) * SR); g.rotation.y = a + PI;
+  const wood = std(0x5a3a1e, .8);
+  g.add(bx(.5, .06, .5, wood, 0, .5, -.03)); g.add(bx(.5, .62, .05, wood, 0, .82, -.3));
+  for (const lx of [-.22, .22]) for (const lz of [-.24, .2]) g.add(cyl(.025, .025, .5, wood, lx, .25, lz, 6));
+  g.add(rig.obj);
+  c.head = new THREE.Object3D(); g.add(c.head); c.hat = new THREE.Object3D(); g.add(c.hat);
+  c.arm.r = {hand: new THREE.Object3D()}; c.arm.l = {hand: new THREE.Object3D()}; g.add(c.arm.r.hand, c.arm.l.hand);
+  c.tgt = {r: Object.assign({}, REST.r), l: Object.assign({}, REST.l)};
+  c.gun = makeGun(); c.gun.visible = false; g.add(c.gun); c.holGun = null;
+  c.stackG = new THREE.Group(); g.add(c.stackG);
+  c.label = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, depthTest: false}));
+  c.label.position.set(g.position.x, 2.0, g.position.z); c.label.scale.set(.85, .37, 1); c.label.renderOrder = 10;
+  c.cue = (name, o) => {
+    o = o || {}; c.curCue = name; for (const k in rig.ov) if (k !== name) rig.ov[k].target = 0;
+    const v = name && rig.ov[name]; if (!v) return; const ac = v.action;
+    ac.reset(); ac.paused = false; ac.enabled = true; ac.clampWhenFinished = true; ac.setLoop(o.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+    v.target = 1; v.once = !o.loop && !o.hold; v.hold = !!o.hold; ac.play();
+  };
+  scene.add(g); scene.add(c.label);
+  return c;
+}
+function updateRiggedChar(c, dt, t) {
+  const R = c.rig, B = R.B, g = c.g, u = Math.min(1, dt * 6);
+  // 1. pose names set by the game flow -> animation cues
+  const rn = c.tgt.r.n || 'rest', ln = c.tgt.l.n || 'rest';
+  if (rn !== c.prevR || ln !== c.prevL) {
+    c.prevR = rn; c.prevL = ln; const n = rn !== 'rest' ? rn : ln, pick = arr => arr[(Math.random() * arr.length) | 0];
+    if (n === 'point') c.cue('point'); else if (n === 'guard') c.cue(pick(['hit1', 'hit2', 'hit3', 'hit4'])); else if (n === 'up') c.cue(pick(['cheer', 'victory']), {loop: true});
+    else if (n === 'limp') c.cue('die', {hold: true}); else c.cue(null);
+    c.ik.target = (rn === 'play' || rn === 'aim') ? 1 : 0; if (c.ik.target) c.ik.mode = rn;
+  }
+  const laughing = c.laugh > T;
+  if (laughing !== c.prevLaugh) { c.prevLaugh = laughing; if (laughing) c.cue('laugh', {loop: true}); else if (c.curCue === 'laugh') c.cue(null); }
+  if (c.lean < -.2 && !c.prevLean) { c.prevLean = true; if (!c.fallen) c.cue('disbelief'); } else if (c.lean > -.05) c.prevLean = false;
+  // 2. layer weights, then advance the animation
+  let sum = 0;
+  for (const o of Object.values(R.ov)) { o.w += (o.target - o.w) * Math.min(1, dt * (o.target ? 8 : 5)); o.action.setEffectiveWeight(o.w); sum += o.w; if (o.once && o.target && o.action.time >= o.dur - .08) o.target = 0; }
+  R.upperIdle.setEffectiveWeight(clamp(1 - sum, 0, 1)); R.mixer.update(dt); g.updateMatrixWorld(true);
+  if (!c.fallen) {
+    // 3. lean / yaw on the spine, then head look
+    c.sLean += (c.lean - c.sLean) * u; c.sYaw += (c.yaw - c.sYaw) * Math.min(1, dt * 4);
+    const ax = rA.set(1, 0, 0).transformDirection(g.matrixWorld).clone(), ay = rB.set(0, 1, 0).transformDirection(g.matrixWorld).clone();
+    rqD.setFromAxisAngle(ay, c.sYaw).multiply(new THREE.Quaternion().setFromAxisAngle(ax, c.sLean * .8)); rotBone(B.spine1, rqD);
+    let f = null; if (S.phase === 'reveal' && S.result) f = chars.get(S.result.loser); else if (S.phase === 'playing' && S.current != null) f = chars.get(S.current);
+    if (f && f !== c && !f.fallen) f.head.getWorldPosition(rC); else rC.set(0, 1.1, 0);
+    B.head.getWorldPosition(rD); const fl = g.worldToLocal(rC.clone()), hl = g.worldToLocal(rD.clone());
+    const hy = clamp(Math.atan2(fl.x - hl.x, fl.z - hl.z) - c.sYaw, -.9, .9) * .8 + Math.sin(t * .7 + c.ph) * .04, hp = clamp(Math.atan2(hl.y - fl.y, Math.hypot(fl.x - hl.x, fl.z - hl.z)), -.35, .4) * .7;
+    c.hy += (hy - c.hy) * Math.min(1, dt * 4); c.hp += (hp - c.hp) * Math.min(1, dt * 4);
+    rqD.setFromAxisAngle(ay, c.hy).multiply(new THREE.Quaternion().setFromAxisAngle(ax, c.hp)); rotBone(B.head, rqD);
+  }
+  // 4. right-arm IK (reach to the pile, or revolver to the temple)
+  c.ik.w += (c.ik.target - c.ik.w) * Math.min(1, dt * 7);
+  B.rArm.getWorldPosition(rA); B.rFore.getWorldPosition(rB); B.rHand.getWorldPosition(rC);
+  if (c.ik.w > .01 && !c.fallen) {
+    const sh = rA.clone(), el = rB.clone(), wr = rC.clone(), l1 = sh.distanceTo(el), l2 = el.distanceTo(wr), out = {}; let tg, pole, fdir = null;
+    if (c.ik.mode === 'aim') {          // elbow out, forearm (= barrel) pointing at the temple
+      B.head.getWorldPosition(rD); rE.set(0, 1, 0).transformDirection(B.head.matrixWorld).multiplyScalar(.1); rD.add(rE);
+      const hl = g.worldToLocal(rD.clone()), shl = g.worldToLocal(sh.clone()), dl = new V(1, .12, .05).normalize(), tpt = new V(hl.x - .09, hl.y, hl.z);
+      const wl = tpt.clone().addScaledVector(dl, -.285), e2 = wl.clone().addScaledVector(dl, -l2), off = e2.clone().sub(shl);
+      if (off.length() > l1) { off.setLength(l1); e2.copy(shl).add(off); }
+      out.u = g.localToWorld(e2).sub(sh).normalize(); fdir = dl.clone().transformDirection(g.matrixWorld);
+    } else { tg = new V(0, TY + .08, 0); pole = new V(-.5, -1, -.3).transformDirection(g.matrixWorld); ik2(sh, tg, l1, l2, pole, out); }
+    rotBone(B.rArm, rqD.setFromUnitVectors(el.clone().sub(sh).normalize(), out.u.clone()), c.ik.w);
+    B.rFore.getWorldPosition(rB); B.rHand.getWorldPosition(rC);
+    const curF = rC.clone().sub(rB).normalize(); let want;
+    if (fdir) want = fdir; else { want = tg.clone().sub(rB); if (want.length() > l2) want.setLength(l2); want.normalize(); }
+    rotBone(B.rFore, rqD.setFromUnitVectors(curF, want), c.ik.w);
+  }
+  // 5. proxies the rest of the game reads (head, hand), and the revolver in the hand
+  B.head.getWorldPosition(rD); rE.set(0, 1, 0).transformDirection(B.head.matrixWorld).multiplyScalar(.09); c.head.position.copy(g.worldToLocal(rD.add(rE)));
+  B.rFore.getWorldPosition(rB); B.rHand.getWorldPosition(rC); c.arm.r.hand.position.copy(g.worldToLocal(rC.clone())); B.lHand.getWorldPosition(rD); c.arm.l.hand.position.copy(g.worldToLocal(rD.clone()));
+  if (c.gun.visible) {
+    const barrel = rC.clone().sub(rB).normalize(), down = new V(0, -1, 0).addScaledVector(barrel, barrel.y).normalize();
+    const gy = barrel.clone().negate(), gz = down.clone().negate(), gx = new V().crossVectors(gy, gz).normalize();
+    m4.makeBasis(gx, gy, gz); rqA.setFromRotationMatrix(m4); g.getWorldQuaternion(rqB); c.gun.quaternion.copy(rqB.invert().multiply(rqA));
+    c.gun.position.copy(g.worldToLocal(rC.clone().addScaledVector(barrel, .03)));
+  }
+  if (c.spin) c.gun.userData.drum.rotation.y += dt * c.spin;
+}
+
 /* ------------------------------------------------------------- the room */
 function build() {
   scene = new THREE.Scene(); scene.background = new THREE.Color(0x0d0805); scene.fog = new THREE.FogExp2(0x1a0f08, .04);
@@ -381,8 +471,8 @@ function buildChars() {
   for (const c of chars.values()) { scene.remove(c.g); scene.remove(c.label); }
   chars.clear(); hats.splice(0).forEach(h => scene.remove(h.m));
   const n = S.seats.length, me = Math.max(0, S.seats.findIndex(s => s.id === S.you));
-  const useModels = window.Outlaws && Outlaws.ready();
-  S.seats.forEach((seat, i) => chars.set(seat.id, (useModels && makeModelChar(seat, i, ((i - me) / n) * TAU)) || makeChar(seat, i, ((i - me) / n) * TAU)));
+  const useRig = window.Rigged && Rigged.ready(), useModels = window.Outlaws && Outlaws.ready();
+  S.seats.forEach((seat, i) => chars.set(seat.id, (useRig && makeRiggedChar(seat, i, ((i - me) / n) * TAU)) || (useModels && makeModelChar(seat, i, ((i - me) / n) * TAU)) || makeChar(seat, i, ((i - me) / n) * TAU)));
 }
 function clearPile(animated) {
   const old = pileCards.splice(0); lastPlay = [];
@@ -424,7 +514,7 @@ function reveal(r) {
     } else {
       L.gun.visible = true; if (L.holGun) L.holGun.visible = false; L.tgt.r = Object.assign({}, POSE.aim); L.lean = .1;
       headWorld(L, v1); v2.set(v1.x, 0, v1.z).normalize(); v3.set(-v2.z, 0, v2.x);
-      cine = {pos: new V().copy(v1).addScaledVector(v2, -1.2).addScaledVector(v3, .3).setY(1.5), look: new V(v1.x, 1.38, v1.z)};
+      cine = {pos: new V().copy(v1).addScaledVector(v2, -.8).addScaledVector(v3, .3).setY(v1.y + .15), look: new V(v1.x, v1.y - .02, v1.z)};
     }
   });
   at(1.75, () => { L.spin = 0; });
@@ -471,7 +561,7 @@ function refreshLabels(force) {
 }
 function sync(prev, cur) {
   if (!ready) return; S = cur; if (cur.phase === 'lobby') return;
-  const key = cur.seats.map(s => s.id + ':' + s.name).join('|') + '#' + cur.you + (window.Outlaws && Outlaws.ready() ? 'm' : 'p');
+  const key = cur.seats.map(s => s.id + ':' + s.name).join('|') + '#' + cur.you + (window.Rigged && Rigged.ready() ? 'r' : window.Outlaws && Outlaws.ready() ? 'm' : 'p');
   if (key !== charKey || cur.round < round) { buildChars(); charKey = key; clearPile(false); round = 0; }
   if (cur.round !== round) { if (round > 0) clearPile(true); round = cur.round; if (cur.table) setSign(cur.table + 's'); for (const c of chars.values()) relax(c); }
   const same = prev && prev.round === cur.round;
@@ -489,6 +579,7 @@ function sync(prev, cur) {
 
 /* ----------------------------------------------------------- frame loop */
 function updateChar(c, dt, t) {
+  if (c.rig) return updateRiggedChar(c, dt, t);
   if (c.model) return updateModelChar(c, dt, t);
   for (const k of ['r', 'l']) {
     const a = c.arm[k], g = c.tgt[k], u = Math.min(1, dt * 7);
@@ -516,7 +607,7 @@ function camUpdate(real, now) {
   let fov = mode === 'fp' ? 62 : 52;
   if (me) { me.head.visible = mode !== 'fp' || !!cine; me.hat.visible = me.head.visible && !hats.some(h => h.m === me.hat) && !me.fallen; }
   if (mode === 'fp') {
-    me.head.getWorldPosition(v1); v2.set(v1.x, 0, v1.z).normalize(); v1.addScaledVector(v2, me.model ? -.12 : .08); v1.y += .03;
+    me.head.getWorldPosition(v1); v2.set(v1.x, 0, v1.z).normalize(); v1.addScaledVector(v2, (me.model || me.rig) ? -.12 : .08); v1.y += .03;
     v1.x += Math.sin(now * .0006) * .01; v1.y += Math.sin(now * .0011) * .006;
     v3.set(0, 1.0, 0);
     let f = null; if (S.phase === 'playing' && S.current != null && S.current !== S.you) f = chars.get(S.current);
@@ -537,11 +628,15 @@ function camUpdate(real, now) {
 let swapCheck = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (S && S.phase !== 'lobby' && ++swapCheck % 20 === 0 && window.Outlaws && Outlaws.ready() && !charKey.endsWith('m')) sync(null, S);
+  if (S && S.phase !== 'lobby' && ++swapCheck % 20 === 0) {
+    if (window.Rigged && Rigged.status().failed && window.Outlaws && !Outlaws.status().started) Outlaws.preload();
+    const want = window.Rigged && Rigged.ready() ? 'r' : window.Outlaws && Outlaws.ready() ? 'm' : 'p';
+    if (!charKey.endsWith(want)) sync(null, S);
+  }
   if (!active || !ready || !S || !box.clientWidth) return;
   if (box.clientWidth !== W || box.clientHeight !== H) resize();
   const real = Math.min(.05, (now - lastNow) / 1000 || .016); lastNow = now;
-  const dt = real * (now < slowUntil ? .28 : 1); T += dt;
+  const dt = frozen ? 0 : real * (now < slowUntil ? .28 : 1); T += dt;
   for (let i = tweens.length - 1; i >= 0; i--) { const w = tweens[i]; if (T < w.s) continue; const p = clamp((T - w.s) / w.d, 0, 1); w.fn(w.e(p)); if (p >= 1) tweens.splice(i, 1); }
   for (const s of sched.slice()) if (T >= s.t) { sched.splice(sched.indexOf(s), 1); s.fn(); }
   const t = now / 1000; for (const c of chars.values()) updateChar(c, dt, t);
@@ -568,7 +663,7 @@ window.Scene3D = {
       canvas = document.createElement('canvas'); canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none';
       R = new THREE.WebGLRenderer({canvas, antialias: true}); R.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
       R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.outputEncoding = THREE.sRGBEncoding; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = .95;
-      box.prepend(canvas); build(); if (window.Outlaws) Outlaws.preload();
+      box.prepend(canvas); build(); if (window.Rigged) Rigged.preload(); else if (window.Outlaws) Outlaws.preload();
       flashEl = document.createElement('div'); flashEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle,#fff 0,#ffd9a0 40%,#b3261e 100%);z-index:1'; box.appendChild(flashEl);
       let dragging = false, lx = 0;
       canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; orbitIdle = 0; });
@@ -579,6 +674,6 @@ window.Scene3D = {
   },
   sync, setActive(a) { active = !!a; if (a) { W = H = 0; } },
   setView(v) { view = v; if (v === 'ov') orbitYaw = 0; }, getView: () => view, isReady: () => ready,
-  _dbg: {setCine(p, l) { cine = p ? {pos: new V(...p), look: new V(...l)} : null; }, snapCine() { if (cine) { camPos.copy(cine.pos); camLook.copy(cine.look); } }, chars, get T() { return T; }, get scene() { return scene; }, get cam() { return cam; }, POSE, SR, TY, get S() { return S; }, reveal, fire, playCards}
+  _dbg: {freeze(b) { frozen = !!b; }, setCine(p, l) { cine = p ? {pos: new V(...p), look: new V(...l)} : null; }, snapCine() { if (cine) { camPos.copy(cine.pos); camLook.copy(cine.look); } }, chars, get T() { return T; }, get scene() { return scene; }, get cam() { return cam; }, POSE, SR, TY, get S() { return S; }, reveal, fire, playCards}
 };
 })();
