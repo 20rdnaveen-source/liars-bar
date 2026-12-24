@@ -28,6 +28,10 @@ function ready() { return state.started && state.loaded === state.total && state
 function instance(i) {
   const src = state.chars[i % CHARS.length]; if (!src) return null;
   const obj = THREE.SkeletonUtils.clone(src); obj.scale.setScalar(100);          // the converted models are 1/100 scale
+  if (i >= CHARS.length) {                                                          // reused model: give it its own tint so it isn't an exact clone
+    const tint = [0xc4d2ff, 0xffd0a8][(i - CHARS.length) % 2];
+    obj.traverse(o => { if (o.isMesh && o.material) { o.material = o.material.clone(); if (o.material.color) o.material.color.setHex(tint); if (o.material.emissive) o.material.emissive.setHex(tint); } });
+  }
   const bone = n => obj.getObjectByName('mixamorig' + n);
   const B = {hips: bone('Hips'), spine1: bone('Spine1'), head: bone('Head'), rArm: bone('RightArm'), rFore: bone('RightForeArm'), rHand: bone('RightHand'), lHand: bone('LeftHand')};
   const mixer = new THREE.AnimationMixer(obj), idle = state.clips[KEY.idle];
