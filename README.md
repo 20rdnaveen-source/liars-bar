@@ -31,6 +31,9 @@ The game opens in a 3D western saloon (Three.js, bundled in `static/three.min.js
 ## Rigged characters and animation
 The game prefers the Mixamo-rigged characters in `static/rigged/` (4 models, reused for seats 5 and 6) and the clips in `static/anims/`. Characters sit on chairs and play the Mixamo clips (idle, laughing, disbelief, cheering, hit reactions, pointing, falling back). `static/rigged.js` loads them and layers upper-body clips over the seated idle; `static/scene3d.js` adds head-look, lean, and arm IK for reaching to the cards and putting the revolver to the temple. To add more characters, rig them in Mixamo (T-pose, standard skeleton), download as FBX with skin, convert to GLB (FBX2glTF), and add the file name to `CHARS` in `rigged.js`. If these fail to load, the game falls back to the auto-rigged standing models, then to the low-poly cowboys.
  
+## Reveal timing
+When someone calls Liar the reveal is deliberately slow (about 15 to 17 seconds): accusation, cards turn over one by one (green TRUE / red LIE), verdict, then the loser picks up the revolver, cylinder spin, heartbeat, and the shot. The timings live in `static/timeline.js` (`RevealTL`) and must match `reveal_seconds()` in `server.py`. Make the numbers smaller to speed it up.
+ 
 ## Character models (fallback)
 The six outlaws are realistic human GLB models in `static/models/` (outlaw1.glb to outlaw6.glb). They are static meshes, so `static/outlaws.js` builds a skeleton and skin weights for each one at load time (hips, spine, head, two arms) and `scene3d.js` poses them with two-bone IK. To swap a character, replace the GLB and update its joint positions in `JOINTS` in `outlaws.js`. Check each model's license (credit authors where required, for example CC-BY). If the models fail to load, the game falls back to the built-in low-poly cowboys.
  

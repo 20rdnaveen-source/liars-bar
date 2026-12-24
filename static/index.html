@@ -142,6 +142,9 @@ button.card.deal{animation:dealin .5s cubic-bezier(.2,.8,.3,1) backwards}
 @keyframes flash{0%{opacity:.75}100%{opacity:0}}
 .felt.bang::before{content:'';position:absolute;inset:0;border-radius:14px;background:var(--blood);opacity:0;pointer-events:none;z-index:6;animation:flash .7s 1.8s}
 .winner{animation:stamp .7s backwards}
+.vbig{font-family:var(--display);font-size:clamp(1.5rem,5.5vw,2.7rem);opacity:0;animation:pop .6s both;padding:.1em .6em;border-radius:10px;background:#0b0603e6}
+.vbig.red{color:#ff5a4d;border:2px solid #b3261e}.vbig.green{color:#6fe08a;border:2px solid #2f8f4a}
+.verdict.late{opacity:0;animation:pop .4s both}
 .confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:15}
 .confetti i{position:absolute;top:-16px;width:9px;height:14px;animation:fall linear forwards}
 @keyframes fall{to{transform:translateY(108vh) rotate(720deg)}}
@@ -239,6 +242,7 @@ button.card.deal{animation:dealin .5s cubic-bezier(.2,.8,.3,1) backwards}
 </section>
 
 <script src="/static/three.min.js"></script>
+<script src="/static/timeline.js"></script>
 <script src="/static/GLTFLoader.js"></script>
 <script src="/static/SkeletonUtils.js"></script>
 <script src="/static/rigged.js"></script>
@@ -355,14 +359,23 @@ const Snd = (() => {
     deal(){ const c = out(); if (!c) return; for (let i=0;i<5;i++) noise(c, c.currentTime + i*.08, .07, 3200, 1.2, .25); },
     place(n){ const c = out(); if (!c) return; for (let i=0;i<n;i++) noise(c, c.currentTime + i*.09, .09, 1500, 1, .35); tone(c, c.currentTime, 180, .08, .08, 'triangle'); },
     turn(){ const c = out(); if (!c) return; const t = c.currentTime + .4; tone(c, t, 659, .25, .13); tone(c, t + .12, 880, .35, .13); },
-    reveal(r){
-      const c = out(); if (!c || !r) return; const t = c.currentTime;
-      tone(c, t, 110, .35, .4, 'sine', 45); noise(c, t, .15, 400, .8, .3, 'lowpass');
-      r.cards.forEach((_, i) => noise(c, t + .45 + i*.35, .1, 2600, 1, .25));
-      let tt = .3, step = .04;                       // cylinder ratchet slowing down
-      while (tt < 1.7){ tone(c, t + tt, 1800, .012, .05, 'square'); tt += step; step *= 1.18; }
-      const s = t + 1.8;
-      if (r.died){ noise(c, s, .7, 900, .5, .9, 'lowpass'); tone(c, s, 70, .7, .6, 'sine', 30); noise(c, s, .12, 3000, .7, .5); }
+    reveal(r, table){
+      const c = out(); if (!c || !r) return; const t = c.currentTime, tl = window.RevealTL(r.cards.length);
+      tone(c, t, 110, .45, .45, 'sine', 45); noise(c, t, .18, 400, .8, .35, 'lowpass');                       // slam on the table
+      r.cards.forEach((card, i) => {
+        const f = t + tl.flipStart + i * tl.gap, good = card === table || card === 'Joker';
+        noise(c, f + .1, .2, 2000, 1, .2); noise(c, f + tl.dur * .75, .1, 2600, 1, .25);                       // card turning over
+        if (good) { tone(c, f + tl.dur * .85, 880, .5, .13, 'sine'); tone(c, f + tl.dur * .85 + .09, 1175, .6, .1, 'sine'); }
+        else { tone(c, f + tl.dur * .85, 140, .45, .16, 'sawtooth', 95); }
+      });
+      const v = t + tl.verdict;                                                                               // verdict sting
+      if (r.lying) { tone(c, v, 98, .7, .3, 'sawtooth', 70); tone(c, v + .55, 82, 1.0, .3, 'sawtooth', 52); }
+      else [523, 659, 784].forEach((f, i) => tone(c, v + i * .11, f, .8, .12, 'triangle'));
+      const g = t + tl.gun; noise(c, g, .25, 900, .7, .3, 'lowpass'); tone(c, g + .35, 1500, .03, .12, 'square'); tone(c, g + .5, 1050, .05, .12, 'square'); noise(c, g + .5, .06, 3000, 2, .3);   // revolver comes out, hammer cocked
+      let tt = tl.spin, step = .035; while (tt < tl.fire - .6) { tone(c, t + tt, 1800, .012, .05, 'square'); tt += step; step *= 1.11; }       // cylinder slowing down
+      let hb = tl.fire - 2.4, gapb = .8; while (hb < tl.fire - .15) { tone(c, t + hb, 62, .2, .45, 'sine', 40); tone(c, t + hb + .16, 58, .16, .3, 'sine', 38); hb += gapb; gapb = Math.max(.42, gapb * .88); }   // heartbeat
+      const s = t + tl.fire;
+      if (r.died) { noise(c, s, .7, 900, .5, .9, 'lowpass'); tone(c, s, 70, .7, .6, 'sine', 30); noise(c, s, .12, 3000, .7, .5); }
       else { tone(c, s, 1400, .03, .15, 'square'); noise(c, s, .04, 4000, 2, .4); tone(c, s + .09, 950, .04, .12, 'square'); noise(c, s + .09, .05, 3500, 2, .3); }
     },
     finish(won){
@@ -377,7 +390,7 @@ function sfx(p, c){
   const fresh = !p || p.phase === 'lobby' || p.phase === 'over' || p.round !== c.round;
   if (fresh){ if (c.phase === 'playing') Snd.deal(); }
   else if (c.phase === 'playing' && c.seq !== p.seq) Snd.place(c.last_play ? c.last_play.count : 1);
-  if (c.phase === 'reveal' && (!p || p.phase !== 'reveal')) Snd.reveal(c.result);
+  if (c.phase === 'reveal' && (!p || p.phase !== 'reveal')) Snd.reveal(c.result, c.table);
   if (c.phase === 'over' && (!p || p.phase !== 'over')) Snd.finish(c.winner === c.you);
   if (c.phase === 'playing' && c.current === c.you && !(p && p.phase === 'playing' && p.current === c.you && p.round === c.round)) Snd.turn();
 }
@@ -521,16 +534,17 @@ function renderChat(){
 }
 
 function renderOverlay(){
-  const o = $('#overlay'), r = S.result;
+  const o = $('#overlay'), r = S.result, tl = r ? window.RevealTL(r.cards.length) : null;
   o.classList.toggle('final', S.phase === 'over');
   if (S.phase === 'reveal' && r){
     const key = 'r' + S.seq;
     if (o.dataset.key !== key){
       o.dataset.key = key;
-      o.innerHTML = `<h3>${esc(nameOf(r.caller))} calls Liar on ${esc(nameOf(r.accused))}</h3>
-        <div class="cards">${r.cards.map((c,i)=>cardHTML(c, (c===S.table||c==='Joker')?'good flip':'bad flip').replace('class="card','style="animation-delay:'+(i*.35)+'s" class="card')).join('')}</div>
-        <div class="verdict">${r.lying ? `${esc(nameOf(r.accused))} was lying.` : `${esc(nameOf(r.accused))} told the truth.`} ${esc(nameOf(r.loser))} pulls the trigger.</div>
-        <div class="shot ${r.died?'bang':'click'}">${r.died ? `BANG! ${esc(nameOf(r.loser))} is out.` : `Click. ${esc(nameOf(r.loser))} lives.`}</div>`;
+      o.innerHTML = `<h3>${esc(nameOf(r.caller))} calls LIAR on ${esc(nameOf(r.accused))}!</h3>
+        <div class="cards">${r.cards.map((c,i)=>cardHTML(c, (c===S.table||c==='Joker')?'good flip':'bad flip').replace('class="card','style="animation-delay:'+(tl.flipStart+i*tl.gap)+'s;animation-duration:1s" class="card')).join('')}</div>
+        <div class="vbig ${r.lying?'red':'green'}" style="animation-delay:${tl.verdict}s">${r.lying ? `LIAR! ${esc(nameOf(r.accused))} was lying` : `HONEST! ${esc(nameOf(r.accused))} told the truth`}</div>
+        <div class="verdict late" style="animation-delay:${tl.gun - .3}s">${esc(nameOf(r.loser))} must pull the trigger…</div>
+        <div class="shot ${r.died?'bang':'click'}" style="animation-delay:${tl.fire}s">${r.died ? `BANG! ${esc(nameOf(r.loser))} is out.` : `Click. ${esc(nameOf(r.loser))} lives.`}</div>`;
     }
     o.hidden = false;
   } else if (S.phase === 'over'){

@@ -2,7 +2,7 @@
 import random, time
 from fastapi.testclient import TestClient
 import server
-server.REVEAL_SECONDS = 0.05
+server.REVEAL_SCALE = 0.003
 server.BOT_DELAY = (0.01, 0.02)
 from server import app
 

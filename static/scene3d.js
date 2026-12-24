@@ -312,16 +312,18 @@ function makeRiggedChar(seat, idx, a) {
   const g = new THREE.Group(), c = {id: seat.id, g, rig, fallen: false, spin: 0, laugh: 0, lean: 0, yaw: 0, ph: rnd(0, 6), key: '', stack: -1, arm: {}, sLean: 0, sYaw: 0, hy: 0, hp: 0, prevR: 'rest', prevL: 'rest', prevLaugh: false, prevLean: false, curCue: null, ik: {w: 0, target: 0, mode: 'play'}};
   g.position.set(Math.sin(a) * SR, 0, Math.cos(a) * SR); g.rotation.y = a + PI;
   const wood = std(0x5a3a1e, .8);
-  g.add(bx(.5, .06, .5, wood, 0, .5, -.03)); g.add(bx(.5, .62, .05, wood, 0, .82, -.3));
-  for (const lx of [-.22, .22]) for (const lz of [-.24, .2]) g.add(cyl(.025, .025, .5, wood, lx, .25, lz, 6));
-  g.add(rig.obj);
+  const LIFT = .2;                                         // seated characters sit higher, on bar stools
+  g.add(bx(.5, .06, .5, wood, 0, .5 + LIFT, -.03)); g.add(bx(.5, .62, .05, wood, 0, .82 + LIFT, -.3));
+  for (const lx of [-.22, .22]) for (const lz of [-.24, .2]) g.add(cyl(.025, .025, .5 + LIFT, wood, lx, (.5 + LIFT) / 2, lz, 6));
+  const rest = cyl(.02, .02, .5, std(0xc8a04a, .3, .8), 0, .2, .4, 8); rest.rotation.z = PI / 2; g.add(rest);   // brass foot rest
+  rig.obj.position.y = LIFT; g.add(rig.obj);
   c.head = new THREE.Object3D(); g.add(c.head); c.hat = new THREE.Object3D(); g.add(c.hat);
   c.arm.r = {hand: new THREE.Object3D()}; c.arm.l = {hand: new THREE.Object3D()}; g.add(c.arm.r.hand, c.arm.l.hand);
   c.tgt = {r: Object.assign({}, REST.r), l: Object.assign({}, REST.l)};
   c.gun = makeGun(); c.gun.visible = false; g.add(c.gun); c.holGun = null;
   c.stackG = new THREE.Group(); g.add(c.stackG);
   c.label = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, depthTest: false}));
-  c.label.position.set(g.position.x, 2.0, g.position.z); c.label.scale.set(.85, .37, 1); c.label.renderOrder = 10;
+  c.label.position.set(g.position.x, 2.2, g.position.z); c.label.scale.set(.85, .37, 1); c.label.renderOrder = 10;
   c.cue = (name, o) => {
     o = o || {}; c.curCue = name; for (const k in rig.ov) if (k !== name) rig.ov[k].target = 0;
     const v = name && rig.ov[name]; if (!v) return; const ac = v.action;
@@ -361,7 +363,7 @@ function updateRiggedChar(c, dt, t) {
     rqD.setFromAxisAngle(ay, c.hy).multiply(new THREE.Quaternion().setFromAxisAngle(ax, c.hp)); rotBone(B.head, rqD);
   }
   // 4. right-arm IK (reach to the pile, or revolver to the temple)
-  c.ik.w += (c.ik.target - c.ik.w) * Math.min(1, dt * 7);
+  c.ik.w += (c.ik.target - c.ik.w) * Math.min(1, dt * (c.ik.target ? (c.ik.mode === 'aim' ? 1.3 : 7) : 5));
   B.rArm.getWorldPosition(rA); B.rFore.getWorldPosition(rB); B.rHand.getWorldPosition(rC);
   if (c.ik.w > .01 && !c.fallen) {
     const sh = rA.clone(), el = rB.clone(), wr = rC.clone(), l1 = sh.distanceTo(el), l2 = el.distanceTo(wr), out = {}; let tg, pole, fdir = null;
@@ -475,7 +477,7 @@ function buildChars() {
   S.seats.forEach((seat, i) => chars.set(seat.id, (useRig && makeRiggedChar(seat, i, ((i - me) / n) * TAU)) || (useModels && makeModelChar(seat, i, ((i - me) / n) * TAU)) || makeChar(seat, i, ((i - me) / n) * TAU)));
 }
 function clearPile(animated) {
-  const old = pileCards.splice(0); lastPlay = [];
+  const old = pileCards.splice(0); lastPlay = []; extras.splice(0).forEach(e => scene.remove(e));
   old.forEach(m => { if (animated) tween(.4, p => m.scale.setScalar(1 - p), 0, easeIO); at(animated ? .45 : 0, () => pile.remove(m)); });
 }
 function pileTarget() { return new V(rnd(-.1, .1), TY + .014 + pileCards.length * .0046, rnd(-.1, .1)); }
@@ -490,36 +492,52 @@ function playCards(by, count) {
   }
 }
 function headWorld(c, out) { c.head.getWorldPosition(out); return out; }
+const extras = [];      // verdict sprites and lights of the current reveal
+function mark(x, good) {
+  const t = tex(256, 96, (cx, w, h) => {
+    cx.fillStyle = good ? '#0f3a1b' : '#4a1210'; cx.fillRect(0, 0, w, h); cx.strokeStyle = good ? '#6fe08a' : '#ff5a4d'; cx.lineWidth = 7; cx.strokeRect(4, 4, w - 8, h - 8);
+    cx.fillStyle = good ? '#8bf5a3' : '#ff7a6d'; cx.font = 'bold 52px Georgia,serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(good ? '\u2714 TRUE' : '\u2718 LIE', w / 2, h / 2 + 3);
+  });
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: t, transparent: true, depthTest: false})); sp.position.set(x, TY + .45, 0); sp.scale.set(.01, .004, 1); sp.renderOrder = 11; scene.add(sp);
+  const li = new THREE.PointLight(good ? 0x3fe070 : 0xff3a2a, 0, 2.4, 2); li.position.set(x, TY + .35, 0); scene.add(li);
+  extras.push(sp, li); tween(.6, p => { sp.scale.set(.46 * p, .17 * p, 1); li.intensity = 2.6 * p; }, 0, easeO);
+}
 function reveal(r) {
   const caller = chars.get(r.caller), acc = chars.get(r.accused), L = chars.get(r.loser); if (!caller || !acc || !L) return;
-  // 1. accusation
-  caller.tgt.r = Object.assign({}, POSE.point); caller.yaw = clamp(Math.atan2(...(() => { acc.head.getWorldPosition(v1); caller.g.worldToLocal(v1); return [v1.x, v1.z]; })()) * .7, -1, 1);
-  shake = Math.max(shake, .35); at(3.4, () => relax(caller));
-  // 2. cards flip face up
-  while (lastPlay.length < r.cards.length) { const m = makeCard(null); m.rotation.set(PI, 0, 0); m.position.copy(pileTarget()); pile.add(m); pileCards.push(m); lastPlay.push(m); }
-  const n = r.cards.length;
+  const n = r.cards.length, tl = window.RevealTL(n), ang = view === 'ov' ? orbitYaw : 0;
+  // 1. the accusation
+  acc.head.getWorldPosition(v1); caller.g.worldToLocal(v1); caller.tgt.r = Object.assign({}, POSE.point); caller.yaw = clamp(Math.atan2(v1.x, v1.z) * .7, -1, 1);
+  shake = Math.max(shake, .45); at(tl.end - .8, () => relax(caller));
+  // 2. the played cards come to the middle of the table, big, and turn over one by one: green = truth, red = lie
+  while (lastPlay.length < n) { const m = makeCard(null); m.rotation.set(PI, 0, 0); m.position.copy(pileTarget()); pile.add(m); pileCards.push(m); lastPlay.push(m); }
+  at(.7, () => { cine = {pos: new V(Math.sin(ang) * 1.25, TY + 1.75, Math.cos(ang) * 1.25), look: new V(0, TY + .1, 0), slow: true, fov: 52}; });
   r.cards.forEach((type, i) => {
     const m = lastPlay[lastPlay.length - n + i], good = type === S.table || type === 'Joker';
-    const fm = faceMat(type).clone(); fm.emissive = new THREE.Color(good ? 0x1f7a2a : 0x9a1b14); fm.emissiveMap = fm.map; fm.emissiveIntensity = .5; m.material[2] = fm;
-    const s = m.position.clone(), ry = m.rotation.y, e = new V((i - (n - 1) / 2) * .24, TY + .3, 0);
-    tween(.7, p => { m.position.lerpVectors(s, e, p); m.position.y += Math.sin(p * PI) * .25; m.rotation.x = PI * (1 - p); m.rotation.y = ry * (1 - p); }, .2 + i * .35, easeO);
+    const fm = faceMat(type).clone(); fm.emissive = new THREE.Color(good ? 0x1f7a2a : 0x9a1b14); fm.emissiveMap = fm.map; fm.emissiveIntensity = .6; m.material[2] = fm;
+    const s0 = m.position.clone(), ry = m.rotation.y, x = (i - (n - 1) / 2) * .52, e = new V(x, TY + .06, 0), f0 = tl.flipStart + i * tl.gap;
+    tween(.9, p => { m.position.lerpVectors(s0, e, p); m.position.y += Math.sin(p * PI) * .12; m.rotation.y = ry * (1 - p); m.scale.setScalar(1 + 1.3 * p); }, .9 + i * .12, easeIO);
+    tween(tl.dur, p => { m.position.y = e.y + Math.sin(p * PI) * .42; m.rotation.x = PI * (1 - p); }, f0, easeIO);
+    at(f0 + tl.dur * .85, () => mark(x, good));
   });
-  // 3. gun comes out
+  // 3. only after the verdict does the loser pick up the revolver: slow build-up, spinning cylinder, heartbeat, then the shot
   const fpMe = r.loser === S.you && view === 'fp';
-  at(1.0, () => {
-    L.spin = 28;
+  at(tl.gun - .5, () => { cine = null; });
+  at(tl.gun, () => {
     if (fpMe) {
       fpGun.visible = true; fpGun.rotation.set(-PI / 2, 0, 0); fpGun.position.set(.3, -.5, -.5);
-      tween(.7, p => { fpGun.position.set(lerp(.3, .03, p), lerp(-.5, -.07, p), lerp(-.5, -.46, p)); fpGun.rotation.set(-PI / 2, 0, lerp(.5, 0, p)); }, 0, easeO);
+      tween(1.9, p => { fpGun.position.set(lerp(.3, .03, p), lerp(-.5, -.07, p), lerp(-.5, -.46, p)); fpGun.rotation.set(-PI / 2, 0, lerp(.5, 0, p)); }, 0, easeIO);
     } else {
       L.gun.visible = true; if (L.holGun) L.holGun.visible = false; L.tgt.r = Object.assign({}, POSE.aim); L.lean = .1;
       headWorld(L, v1); v2.set(v1.x, 0, v1.z).normalize(); v3.set(-v2.z, 0, v2.x);
-      cine = {pos: new V().copy(v1).addScaledVector(v2, -.8).addScaledVector(v3, .3).setY(v1.y + .15), look: new V(v1.x, v1.y - .02, v1.z)};
+      cine = {pos: new V().copy(v1).addScaledVector(v2, -1.15).addScaledVector(v3, .35).setY(v1.y + .15), look: new V(v1.x, v1.y - .02, v1.z), slow: true};
+      const base = cine.pos.clone(), dirIn = cine.look.clone().sub(base).normalize(), c0 = cine;
+      tween(tl.fire - tl.gun, p => { if (cine === c0) cine.pos.copy(base).addScaledVector(dirIn, .55 * p); }, 0, easeIO);   // slow creep toward the face
     }
   });
-  at(1.75, () => { L.spin = 0; });
-  at(1.8, () => fire(r, L, fpMe));
-  at(4.1, () => { cine = null; fpGun.visible = false; L.gun.visible = false; if (L.holGun && !L.fallen) L.holGun.visible = true; relax(L); });
+  at(tl.spin, () => { L.spin = 26; tween(tl.fire - tl.spin - .5, p => { L.spin = 26 * (1 - p * .97); }, 0, easeIO); });
+  at(tl.fire - .4, () => { L.spin = 0; });
+  at(tl.fire, () => fire(r, L, fpMe));
+  at(tl.fire + 3.2, () => { cine = null; fpGun.visible = false; L.gun.visible = false; if (L.holGun && !L.fallen) L.holGun.visible = true; relax(L); });
 }
 function flashAt(p, k) { flashSprite.position.copy(p); flashSprite.scale.setScalar(1.3 * k); flashSprite.material.opacity = 1; flashLight.position.copy(p); flashLight.intensity = 14 * k; }
 function smoke(p, n) {
@@ -619,7 +637,7 @@ function camUpdate(real, now) {
     v1.set(Math.sin(orbitYaw) * 7.4, 5.2, Math.cos(orbitYaw) * 7.4); v3.set(0, 1.1, 0);
     camPos.lerp(v1, 1 - Math.exp(-real * 2.5)); camLook.lerp(v3, 1 - Math.exp(-real * 2.5));
   }
-  if (cine) { camPos.lerp(cine.pos, 1 - Math.exp(-real * 5)); camLook.lerp(cine.look, 1 - Math.exp(-real * 7)); fov = 40; }
+  if (cine) { camPos.lerp(cine.pos, 1 - Math.exp(-real * (cine.slow ? 1.7 : 5))); camLook.lerp(cine.look, 1 - Math.exp(-real * (cine.slow ? 2.4 : 7))); fov = cine.fov || 40; }
   sign.visible = !cine; for (const c of chars.values()) c.label.visible = !cine;
   cam.fov += (fov - cam.fov) * Math.min(1, real * 4); cam.updateProjectionMatrix();
   cam.position.copy(camPos); cam.lookAt(camLook);
@@ -640,6 +658,7 @@ function frame(now) {
   for (let i = tweens.length - 1; i >= 0; i--) { const w = tweens[i]; if (T < w.s) continue; const p = clamp((T - w.s) / w.d, 0, 1); w.fn(w.e(p)); if (p >= 1) tweens.splice(i, 1); }
   for (const s of sched.slice()) if (T >= s.t) { sched.splice(sched.indexOf(s), 1); s.fn(); }
   const t = now / 1000; for (const c of chars.values()) updateChar(c, dt, t);
+  { const me0 = chars.get(S.you); if (me0 && me0.spin && fpGun.visible) fpGun.userData.drum.rotation.y += dt * me0.spin; }
   for (const h of hats) { if (h.v.lengthSq() === 0) continue; h.m.position.addScaledVector(h.v, dt); h.v.y -= 9 * dt; h.m.rotation.x += h.w.x * dt; h.m.rotation.y += h.w.y * dt; h.m.rotation.z += h.w.z * dt; if (h.m.position.y < .05) { h.m.position.y = .05; h.v.set(0, 0, 0); h.m.rotation.x = 0; h.m.rotation.z = 0; } }
   for (const q of puffs) { if (!q.s.visible) continue; q.age += dt; const k = q.age / q.life; if (k >= 1) { q.s.visible = false; continue; } q.s.position.addScaledVector(q.v, dt); q.s.scale.setScalar(.12 + k * 1.1); q.s.material.opacity = .7 * (1 - k); }
   flashSprite.material.opacity = Math.max(0, flashSprite.material.opacity - real * 5); flashLight.intensity = Math.max(0, flashLight.intensity - real * 60);

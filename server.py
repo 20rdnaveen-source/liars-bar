@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from game import Game, GameError
 
 ROOT = Path(__file__).parent
-REVEAL_SECONDS = 5.5      # how long the "Liar!" reveal stays on screen
+REVEAL_SCALE = 1.0        # multiplies the length of the (slow) "Liar!" reveal; tests set it near 0
 BOT_DELAY = (1.4, 2.6)    # bots "think" for a moment
 ROOM_TTL = 600            # delete empty rooms after 10 minutes
 
@@ -61,6 +61,14 @@ async def broadcast(room):
             await safe_send(ws, state)
 
 
+def reveal_seconds(g):
+    """Same timeline as static/timeline.js: flips, verdict, gun, shot, aftermath (+ a short pause)."""
+    n = max(1, len((g.result or {}).get("cards", [])))
+    flips_end = 1.6 + (n - 1) * 1.7 + 1.3
+    fire = flips_end + .5 + 2.4 + 4.5
+    return fire + 3.6 + .6
+
+
 def schedule(room):
     """Queue whatever happens next without a human click: bot moves and round changes."""
     if room.timer:
@@ -68,7 +76,7 @@ def schedule(room):
         room.timer = None
     g = room.game
     if g.phase == "reveal":
-        room.timer = asyncio.create_task(delayed(room, REVEAL_SECONDS, g.advance))
+        room.timer = asyncio.create_task(delayed(room, reveal_seconds(g) * REVEAL_SCALE, g.advance))
     elif g.is_bot_turn():
         room.timer = asyncio.create_task(delayed(room, random.uniform(*BOT_DELAY), g.bot_act))
 
